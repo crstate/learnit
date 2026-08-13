@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Not found · LearnIt{% endblock %}
+{% block content %}
+<section class="empty-state">
+  <div class="empty-icon" aria-hidden="true">?</div>
+  <h1>Not found</h1>
+  <p class="muted">{{ message }}</p>
+  <a class="button button-primary" href="/">Back to library</a>
+</section>
+{% endblock %}
+

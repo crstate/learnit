@@ -1,0 +1,2 @@
+"""LearnIt personal course library."""
+

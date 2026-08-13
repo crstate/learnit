@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}{{ lesson.title }} · {{ course.name }}{% endblock %}
+{% block page %}watch{% endblock %}
+{% block content %}
+<nav class="breadcrumbs" aria-label="Breadcrumb">
+  <a href="/">Library</a><span aria-hidden="true">/</span>
+  <a href="/courses/{{ course.id }}">{{ course.name }}</a><span aria-hidden="true">/</span>
+  <span>{{ lesson.title }}</span>
+</nav>
+
+<div class="watch-layout">
+  <section class="player-column">
+    <div class="video-frame">
+      <video id="course-video" controls preload="metadata" playsinline webkit-playsinline
+             src="/api/lessons/{{ lesson.id }}/video"
+             data-lesson-id="{{ lesson.id }}"
+             data-resume-position="{{ resume_position }}">
+        Your browser does not support HTML5 video.
+      </video>
+      <div id="player-status" class="player-status" role="status">Loading video…</div>
+    </div>
+    <div class="player-actions">
+      <span class="player-hint">On iPhone, the first play may prepare an optimized MP4 copy.</span>
+      <button id="fullscreen-button" class="button button-secondary fullscreen-button" type="button" disabled>
+        <span aria-hidden="true">⛶</span> Full screen
+      </button>
+    </div>
+    <div class="lesson-heading">
+      <div>
+        <p class="eyebrow">{{ lesson.section }}</p>
+        <h1>{{ lesson.title }}</h1>
+      </div>
+      <button id="completion-badge" class="completion-badge completion-toggle {% if lesson.completed %}is-complete{% endif %}"
+              type="button" data-lesson-id="{{ lesson.id }}" data-completed="{{ 'true' if lesson.completed else 'false' }}"
+              title="{% if lesson.completed %}Mark this lesson incomplete{% else %}Mark this lesson complete{% endif %}">
+        {% if lesson.completed %}✓ Completed · Unmark{% else %}Mark complete{% endif %}
+      </button>
+    </div>
+    <nav class="lesson-navigation" aria-label="Lesson navigation">
+      {% if previous_lesson %}
+      <a class="nav-lesson previous" href="/lessons/{{ previous_lesson.id }}">
+        <small>← Previous</small><strong>{{ previous_lesson.title }}</strong>
+      </a>
+      {% else %}<span></span>{% endif %}
+      {% if next_lesson %}
+      <a class="nav-lesson next" href="/lessons/{{ next_lesson.id }}">
+        <small>Next →</small><strong>{{ next_lesson.title }}</strong>
+      </a>
+      {% endif %}
+    </nav>
+  </section>
+
+  <aside class="course-sidebar">
+    <div class="sidebar-head">
+      <p class="eyebrow">Course contents</p>
+      <h2>{{ course.name }}</h2>
+    </div>
+    {% for section in sections %}
+    <div class="sidebar-section">
+      <h3>{{ section.name }}</h3>
+      <ol>
+        {% for item in section.lessons %}
+        <li>
+          <a href="/lessons/{{ item.id }}" class="sidebar-lesson {% if item.id == lesson.id %}is-current{% endif %}">
+            <span class="mini-status {% if item.completed %}is-complete{% endif %}">{% if item.completed %}✓{% else %}{{ item.ordinal + 1 }}{% endif %}</span>
+            <span>{{ item.title }}</span>
+          </a>
+        </li>
+        {% endfor %}
+      </ol>
+    </div>
+    {% endfor %}
+  </aside>
+</div>
+{% endblock %}

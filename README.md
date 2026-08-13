@@ -1,0 +1,160 @@
+# LearnIt
+
+LearnIt is a small, self-hosted library for personal video courses. Select a whole folder in the browser, keep its original layout on disk, watch with the native HTML5 player, and resume from the last saved point.
+
+It intentionally has no accounts, transcoding, cloud storage, or external services. Run it only on a trusted home network or behind access controls you manage separately.
+
+## Architecture
+
+One FastAPI/Uvicorn container serves the HTML, CSS, JavaScript, JSON endpoints, and videos. SQLite stores course, lesson, and playback metadata in `/data/app.db`; uploaded files live under `/data/courses/<course name>/`. Uploads are streamed one file at a time into `/data/.uploads` and only become visible after the complete manifest has arrived. Video responses are streamed in bounded chunks and support single HTTP byte ranges.
+
+```text
+Browser ── HTML / JSON / byte ranges ── FastAPI
+                                         ├── /data/app.db
+                                         ├── /data/courses/
+                                         └── /data/.compatible/ (on-demand iOS cache)
+```
+
+The source is organized as follows:
+
+```text
+app/
+├── main.py          # pages and HTTP APIs
+├── database.py      # SQLite schema and connections
+├── storage.py       # safe paths, ordering, and streaming
+├── templates/       # server-rendered pages
+└── static/          # vanilla JavaScript and CSS
+tests/               # API and persistence integration tests
+Dockerfile
+docker-compose.yml
+docker-compose.build.yml
+.env.example
+requirements.txt
+```
+
+## Deploy the prebuilt image with Docker Compose
+
+The default stack pulls `ghcr.io/crstate/learnit:latest`; the server does not need the source code or a Docker build environment. Copy `docker-compose.yml` to the server, create the persistent directory, and start it:
+
+```bash
+sudo mkdir -p /data
+sudo chown 1000:1000 /data
+docker compose pull
+docker compose up -d
+```
+
+Open `http://<server-address>:8000`. The database and all required subdirectories are created automatically on first startup.
+
+Useful commands:
+
+```bash
+docker compose ps
+docker compose logs -f learnit
+docker compose down
+docker compose pull
+docker compose up -d
+```
+
+### Configuration
+
+Compose accepts these environment variables, either in the shell or in a `.env` file beside `docker-compose.yml`:
+
+| Variable | Default | Purpose |
+|---|---:|---|
+| `PORT` | `8000` | Host port for the web interface |
+| `DATA_PATH` | `/data` | Absolute host directory mounted at container `/data` |
+| `PUID` | `1000` | UID used by the container process |
+| `PGID` | `1000` | GID used by the container process |
+| `LEARNIT_IMAGE` | `ghcr.io/crstate/learnit:latest` | Prebuilt image and tag to deploy |
+| `LEARNIT_PULL_POLICY` | `always` | Compose image pull policy |
+
+If the server user has a different UID/GID, find them with `id`, set `PUID` and `PGID`, and grant that identity ownership of `DATA_PATH`.
+
+For a project-local data directory instead, use:
+
+```bash
+mkdir -p data
+DATA_PATH="$PWD/data" docker compose up -d
+```
+
+## Portainer Stack
+
+1. Create `/data` on the Docker host and give UID/GID 1000 write access, or choose another absolute `DATA_PATH`.
+2. In Portainer, open **Stacks**, choose **Add stack**, select **Web editor**, and paste `docker-compose.yml`. No repository checkout or build context is required.
+3. Optionally add `PORT`, `DATA_PATH`, `PUID`, `PGID`, and `LEARNIT_IMAGE` as stack environment variables.
+4. Deploy the stack and wait for the `learnit` container to report healthy.
+
+If the GHCR package is private, configure `ghcr.io` under **Registries** in Portainer and associate those credentials with the stack. Public packages require no registry credentials.
+
+## Build and publish images
+
+The GitHub Actions workflow in `.github/workflows/publish-container.yml` publishes `linux/amd64` and `linux/arm64` images to `ghcr.io/<repository-owner>/learnit` on pushes to `main`, version tags such as `v1.0.0`, and manual workflow runs. It publishes these tags:
+
+- `latest` for the default branch
+- the Git version tag for releases
+- `sha-<commit>` for immutable deployments
+
+After the first workflow run, set the GHCR package visibility to public in its package settings for anonymous Docker and Portainer pulls. Alternatively, leave it private and authenticate the target Docker host or Portainer registry.
+
+For another owner or registry, set `LEARNIT_IMAGE`, for example:
+
+```bash
+LEARNIT_IMAGE=ghcr.io/example/learnit:v1.0.0 docker compose up -d
+```
+
+For local development builds, combine the base file with the build override:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+```
+
+## Using the app
+
+- On the library page, select **Upload course folder** and choose one folder. Chrome, Edge, Firefox, and other current desktop browsers expose directory selection through the file picker.
+- The selected root folder becomes the course. All files are preserved, but only recognized video files appear as lessons. Supported extensions are `.mp4`, `.webm`, `.m4v`, `.mkv`, `.mov`, `.avi`, `.ogv`, `.mpg`, `.mpeg`, and `.ts`.
+- Nested folder paths are shown as flattened sections such as `Module / Topic`. Empty folders cannot be preserved because browsers do not include them in folder selections.
+- Upload progress covers the complete folder. Keep the page open until finalization finishes. Interrupted sessions older than 24 hours are removed automatically on a later startup.
+- Playback position is saved about every five seconds and on pause, seek, navigation, and completion. Reaching 90% marks a lesson complete. Lessons can also be marked complete or incomplete manually from the course and player pages; a manual choice takes precedence over automatic completion. Completed lessons reopen from the beginning.
+- Deleting a course permanently removes its files and progress.
+
+The player uses each original video as-is. Browser codec support still applies: recognizing a container such as MKV, MOV, or AVI does not guarantee that every browser supports the codecs inside it. LearnIt does not transcode videos.
+
+On iPhone and iPad, MKV and several legacy containers are remuxed on demand into MP4 without re-encoding the audio or video. The original remains untouched and the generated copy is cached under `/data/.compatible`, so the first play can take a few seconds and uses additional disk space. Deleting a course also deletes its compatibility cache. A source whose codecs cannot be copied into an iOS-compatible MP4 still requires external conversion.
+
+## Back up and restore
+
+Everything persistent is under the configured data directory. For a consistent simple backup, stop the stack, copy the directory, and start it again:
+
+```bash
+docker compose down
+sudo cp -a /data /path/to/backup/learnit-data
+docker compose up -d
+```
+
+To restore, stop the stack, replace the configured data directory with the backup, restore its UID/GID ownership, and start the stack. Keep `app.db` and `courses/` from the same backup together.
+
+## Local development and tests
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -r requirements-dev.txt
+DATA_DIR="$PWD/data" uvicorn app.main:app --reload
+```
+
+Run the integration suite with:
+
+```bash
+pytest -q
+```
+
+`scripts/smoke_test.py` can exercise an already running container using its `create`, `verify`, and `delete` modes. This is primarily useful for deployment checks and uses only Python's standard library.
+
+## Troubleshooting
+
+- **Permission denied for `/data`:** ensure `DATA_PATH` exists on the Docker host and is writable by `PUID:PGID`.
+- **A video will not play:** verify its codec is supported by the browser. The extension alone does not guarantee codec compatibility.
+- **Upload stopped:** cancel and select the folder again. Partially uploaded courses never appear in the library.
+- **Course name already exists:** delete the existing course or rename the selected root folder; duplicate course names are deliberately rejected.
+- **Port is already in use:** set another host port, for example `PORT=8080 docker compose up -d`.
+- **Image pull is denied:** make the GHCR package public or authenticate Docker/Portainer to `ghcr.io`.

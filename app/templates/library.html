@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Course library · LearnIt{% endblock %}
+{% block page %}library{% endblock %}
+{% block content %}
+<section class="hero">
+  <div>
+    <p class="eyebrow">Your learning space</p>
+    <h1>Course library</h1>
+    <p class="muted hero-copy">Keep your personal video courses organized, resume where you stopped, and learn at your own pace.</p>
+  </div>
+  <div>
+    <input id="folder-input" class="visually-hidden" type="file" webkitdirectory directory multiple>
+    <button id="choose-folder" class="button button-primary" type="button">
+      <span aria-hidden="true">＋</span> Upload course folder
+    </button>
+  </div>
+</section>
+
+{% if courses %}
+<section class="course-grid" aria-label="Courses">
+  {% for course in courses %}
+  <a class="course-card" href="/courses/{{ course.id }}">
+    <div class="course-cover" aria-hidden="true">
+      <span>{{ course.name[:1] | upper }}</span>
+    </div>
+    <div class="course-card-body">
+      <h2>{{ course.name }}</h2>
+      <p class="muted">{{ course.lesson_count }} lesson{% if course.lesson_count != 1 %}s{% endif %}</p>
+      <div class="progress-row">
+        <progress value="{{ course.progress_percent }}" max="100" aria-label="{{ course.progress_percent }}% complete"></progress>
+        <span>{{ course.progress_percent }}%</span>
+      </div>
+    </div>
+  </a>
+  {% endfor %}
+</section>
+{% else %}
+<section class="empty-state">
+  <div class="empty-icon" aria-hidden="true">▤</div>
+  <h2>Your library is empty</h2>
+  <p class="muted">Choose a course folder from your computer to add your first lessons.</p>
+  <button id="empty-upload" class="button button-secondary" type="button">Choose a folder</button>
+</section>
+{% endif %}
+
+<dialog id="upload-dialog" class="upload-dialog" aria-labelledby="upload-title">
+  <div class="dialog-head">
+    <div>
+      <p class="eyebrow">Adding to library</p>
+      <h2 id="upload-title">Uploading course</h2>
+    </div>
+    <button id="cancel-upload" class="icon-button" type="button" aria-label="Cancel upload">×</button>
+  </div>
+  <p id="upload-course-name" class="upload-name"></p>
+  <progress id="upload-progress" value="0" max="100"></progress>
+  <div class="upload-details">
+    <span id="upload-status">Preparing files…</span>
+    <strong id="upload-percent">0%</strong>
+  </div>
+  <p class="muted upload-note">Keep this page open until the upload finishes.</p>
+</dialog>
+{% endblock %}
+

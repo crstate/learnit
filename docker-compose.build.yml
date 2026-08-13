@@ -1,0 +1,6 @@
+services:
+  learnit:
+    build:
+      context: .
+    image: learnit:local
+    pull_policy: build

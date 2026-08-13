@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}{{ course.name }} · LearnIt{% endblock %}
+{% block page %}course{% endblock %}
+{% block content %}
+<nav class="breadcrumbs" aria-label="Breadcrumb">
+  <a href="/">Library</a><span aria-hidden="true">/</span><span>{{ course.name }}</span>
+</nav>
+
+<section class="course-heading">
+  <div>
+    <p class="eyebrow">Course</p>
+    <h1>{{ course.name }}</h1>
+    <p class="muted">{{ course.completed_count }} of {{ course.lesson_count }} lessons completed</p>
+  </div>
+  <button id="delete-course" class="button button-danger" type="button" data-course-id="{{ course.id }}">Delete course</button>
+</section>
+
+<div class="overall-progress">
+  <div class="progress-label"><span>Course progress</span><strong>{{ course.progress_percent }}%</strong></div>
+  <progress value="{{ course.progress_percent }}" max="100"></progress>
+</div>
+
+<section class="section-list" aria-label="Course contents">
+  {% for section in sections %}
+  <article class="chapter">
+    <header class="chapter-heading">
+      <h2>{{ section.name }}</h2>
+      <span>{{ section.lessons | length }} lesson{% if section.lessons | length != 1 %}s{% endif %}</span>
+    </header>
+    <ol class="lesson-list">
+      {% for lesson in section.lessons %}
+      <li>
+        <div class="lesson-row">
+          <a class="lesson-link" href="/lessons/{{ lesson.id }}">
+            <span class="lesson-status {% if lesson.completed %}is-complete{% endif %}" aria-label="{% if lesson.completed %}Completed{% else %}Not completed{% endif %}">
+              {% if lesson.completed %}✓{% else %}▶{% endif %}
+            </span>
+            <span class="lesson-main">
+              <strong>{{ lesson.title }}</strong>
+              {% if not lesson.completed and lesson.position > 0 and lesson.duration > 0 %}
+              <small>Resume at {{ (lesson.position / 60) | int }}:{{ '%02d' | format((lesson.position % 60) | int) }}</small>
+              {% elif lesson.completed %}
+              <small>Completed</small>
+              {% else %}
+              <small>Not started</small>
+              {% endif %}
+            </span>
+            <span class="lesson-arrow" aria-hidden="true">›</span>
+          </a>
+          <button class="completion-toggle" type="button" data-lesson-id="{{ lesson.id }}" data-completed="{{ 'true' if lesson.completed else 'false' }}">
+            {% if lesson.completed %}Mark incomplete{% else %}Mark complete{% endif %}
+          </button>
+        </div>
+      </li>
+      {% endfor %}
+    </ol>
+  </article>
+  {% endfor %}
+</section>
+{% endblock %}
