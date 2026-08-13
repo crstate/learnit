@@ -28,7 +28,6 @@ tests/               # API and persistence integration tests
 Dockerfile
 docker-compose.yml
 docker-compose.build.yml
-.env.example
 requirements.txt
 ```
 
@@ -57,32 +56,15 @@ docker compose up -d
 
 ### Configuration
 
-Compose accepts these environment variables, either in the shell or in a `.env` file beside `docker-compose.yml`:
+All deployment settings are written directly in `docker-compose.yml`; no `.env` file or Portainer environment-variable setup is required. The included values use port `8000`, host storage `/data`, container user `1000:1000`, and image `ghcr.io/crstate/learnit:latest`.
 
-| Variable | Default | Purpose |
-|---|---:|---|
-| `PORT` | `8000` | Host port for the web interface |
-| `DATA_PATH` | `/data` | Absolute host directory mounted at container `/data` |
-| `PUID` | `1000` | UID used by the container process |
-| `PGID` | `1000` | GID used by the container process |
-| `LEARNIT_IMAGE` | `ghcr.io/crstate/learnit:latest` | Prebuilt image and tag to deploy |
-| `LEARNIT_PULL_POLICY` | `always` | Compose image pull policy |
-
-If the server user has a different UID/GID, find them with `id`, set `PUID` and `PGID`, and grant that identity ownership of `DATA_PATH`.
-
-For a project-local data directory instead, use:
-
-```bash
-mkdir -p data
-DATA_PATH="$PWD/data" docker compose up -d
-```
+To customize the deployment, edit those values directly in the Compose file before deployment. If the server uses a different UID/GID, update `user: "1000:1000"` and grant that identity ownership of the host directory used as the volume source.
 
 ## Portainer Stack
 
-1. Create `/data` on the Docker host and give UID/GID 1000 write access, or choose another absolute `DATA_PATH`.
+1. Create `/data` on the Docker host and give UID/GID 1000 write access, or edit the volume source and `user` values directly in the Compose file.
 2. In Portainer, open **Stacks**, choose **Add stack**, select **Web editor**, and paste `docker-compose.yml`. No repository checkout or build context is required.
-3. Optionally add `PORT`, `DATA_PATH`, `PUID`, `PGID`, and `LEARNIT_IMAGE` as stack environment variables.
-4. Deploy the stack and wait for the `learnit` container to report healthy.
+3. Deploy the stack and wait for the `learnit` container to report healthy.
 
 If the GHCR package is private, configure `ghcr.io` under **Registries** in Portainer and associate those credentials with the stack. Public packages require no registry credentials.
 
@@ -98,11 +80,7 @@ After the first workflow run, set the GHCR package visibility to public in its p
 
 The published image requires an AMD64/x86-64 Docker host. ARM devices such as Raspberry Pi are intentionally not included, which keeps the build and publish workflow much faster. The workflow also caches the one-time FFmpeg build, so normal application-only changes reuse it.
 
-For another owner or registry, set `LEARNIT_IMAGE`, for example:
-
-```bash
-LEARNIT_IMAGE=ghcr.io/example/learnit:v1.0.0 docker compose up -d
-```
+For another owner, registry, or release tag, replace the `image:` value directly in `docker-compose.yml`.
 
 For local development builds, combine the base file with the build override:
 
@@ -154,9 +132,9 @@ pytest -q
 
 ## Troubleshooting
 
-- **Permission denied for `/data`:** ensure `DATA_PATH` exists on the Docker host and is writable by `PUID:PGID`.
+- **Permission denied for `/data`:** ensure the configured host volume exists and is writable by the UID/GID set in the Compose `user` field.
 - **A video will not play:** verify its codec is supported by the browser. The extension alone does not guarantee codec compatibility.
 - **Upload stopped:** cancel and select the folder again. Partially uploaded courses never appear in the library.
 - **Course name already exists:** delete the existing course or rename the selected root folder; duplicate course names are deliberately rejected.
-- **Port is already in use:** set another host port, for example `PORT=8080 docker compose up -d`.
+- **Port is already in use:** change the port mapping in Compose, for example from `8000:8000` to `8080:8000`.
 - **Image pull is denied:** make the GHCR package public or authenticate Docker/Portainer to `ghcr.io`.

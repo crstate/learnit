@@ -1,16 +1,16 @@
 services:
   learnit:
-    image: ${LEARNIT_IMAGE:-ghcr.io/crstate/learnit:latest}
-    pull_policy: ${LEARNIT_PULL_POLICY:-always}
+    image: ghcr.io/crstate/learnit:latest
+    pull_policy: always
     restart: unless-stopped
-    user: "${PUID:-1000}:${PGID:-1000}"
+    user: "1000:1000"
     environment:
       DATA_DIR: /data
     ports:
-      - "${PORT:-8000}:8000"
+      - "8000:8000"
     volumes:
       - type: bind
-        source: ${DATA_PATH:-/data}
+        source: /data
         target: /data
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]

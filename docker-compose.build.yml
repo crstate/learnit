@@ -4,3 +4,7 @@ services:
       context: .
     image: learnit:local
     pull_policy: build
+    volumes:
+      - type: bind
+        source: ./data
+        target: /data
