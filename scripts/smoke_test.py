@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise a running LearnIt container using only the Python standard library."""
+"""Exercise a running LearnIT container using only the Python standard library."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from pathlib import Path
 
 
 COURSE_NAME = "LearnIt Container Smoke Course"
+STORAGE_DIR = "learnit_container_smoke_course"
 VIDEO = b"container-video-fixture-0123456789"
 NOTE = b"preserved supporting file"
 
@@ -60,16 +61,21 @@ def create(base_url: str, data_dir: Path) -> None:
         assert status == 200
     status, _, result = json_request(base_url, f"/api/uploads/{upload_id}/complete", method="POST")
     assert status == 201 and result["lesson_count"] == 1
-    assert (data_dir / "courses" / COURSE_NAME / "01 Start" / "notes.txt").read_bytes() == NOTE
+    assert (data_dir / "courses" / STORAGE_DIR / "01_start" / "notes.txt").read_bytes() == NOTE
     print(f"created course {result['course_id']}")
 
 
 def find_course(base_url: str) -> tuple[int, int]:
     _, _, library = request(base_url, "/")
     text = library.decode()
-    match = re.search(r'href="/courses/(\d+)".*?' + re.escape(COURSE_NAME), text, re.DOTALL)
-    assert match, "smoke course is missing from the library"
-    course_id = int(match.group(1))
+    course_id = None
+    for card in re.findall(r'<article class="course-card">(.*?)</article>', text, re.DOTALL):
+        if COURSE_NAME in card:
+            match = re.search(r'href="/courses/(\d+)"', card)
+            assert match
+            course_id = int(match.group(1))
+            break
+    assert course_id is not None, "smoke course is missing from the library"
     _, _, course_page = request(base_url, f"/courses/{course_id}")
     lesson_match = re.search(rb'href="/lessons/(\d+)"', course_page)
     assert lesson_match
@@ -102,7 +108,7 @@ def delete(base_url: str, data_dir: Path) -> None:
     course_id, _ = find_course(base_url)
     status, _, _ = request(base_url, f"/api/courses/{course_id}", method="DELETE")
     assert status == 204
-    assert not (data_dir / "courses" / COURSE_NAME).exists()
+    assert not (data_dir / "courses" / STORAGE_DIR).exists()
     _, _, library = request(base_url, "/")
     assert COURSE_NAME.encode() not in library
     print(f"deleted course {course_id} and its files")

@@ -82,7 +82,27 @@ def _list_courses(db_path: Path) -> list[dict]:
             ORDER BY c.name COLLATE NOCASE
             """
         ).fetchall()
-    return [_course_summary(row) for row in rows]
+        continue_rows = connection.execute(
+            """
+            SELECT id, course_id, title, section, position, duration, last_watched_at
+            FROM lessons
+            WHERE completed = 0
+              AND position > 0
+              AND duration > 0
+              AND position < duration
+              AND last_watched_at IS NOT NULL
+            ORDER BY course_id, last_watched_at DESC, id DESC
+            """
+        ).fetchall()
+    continue_by_course: dict[int, dict] = {}
+    for row in continue_rows:
+        continue_by_course.setdefault(row["course_id"], dict(row))
+    courses = []
+    for row in rows:
+        course = _course_summary(row)
+        course["continue_lesson"] = continue_by_course.get(row["id"])
+        courses.append(course)
+    return courses
 
 
 def _get_course(db_path: Path, course_id: int) -> tuple[dict, list[dict]]:
@@ -241,6 +261,10 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
                 status_code=422,
                 detail=f"No supported videos were found. Supported extensions: {supported}.",
             )
+        try:
+            storage_paths = storage.build_storage_paths(paths)
+        except storage.InvalidPath as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
 
         upload_id = str(uuid.uuid4())
         stage = uploads_root / upload_id
@@ -251,17 +275,38 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
                 "SELECT 1 FROM courses WHERE name = ? UNION SELECT 1 FROM upload_sessions WHERE course_name = ?",
                 (manifest.course_name, manifest.course_name),
             ).fetchone()
-            final_path = storage.safe_course_directory(courses_root, manifest.course_name)
-            if duplicate or final_path.exists():
+            if duplicate:
                 raise HTTPException(status_code=409, detail="A course with this name already exists.")
+            reserved_storage = {
+                row["storage_dir"].casefold()
+                for row in connection.execute(
+                    """
+                    SELECT storage_dir FROM courses
+                    UNION ALL
+                    SELECT storage_dir FROM upload_sessions WHERE storage_dir IS NOT NULL
+                    """
+                )
+            }
+            reserved_storage.update(child.name.casefold() for child in courses_root.iterdir())
+            preferred_storage = storage.normalize_storage_component(manifest.course_name, "course")
+            storage_dir = storage.unique_storage_component(preferred_storage, reserved_storage)
+            final_path = storage.safe_course_directory(courses_root, storage_dir)
+            if final_path.exists():
+                raise HTTPException(status_code=409, detail="A course storage directory already exists.")
             stage.mkdir(mode=0o750)
             connection.execute(
-                "INSERT INTO upload_sessions(id, course_name) VALUES (?, ?)",
-                (upload_id, manifest.course_name),
+                "INSERT INTO upload_sessions(id, course_name, storage_dir) VALUES (?, ?, ?)",
+                (upload_id, manifest.course_name, storage_dir),
             )
             connection.executemany(
-                "INSERT INTO upload_files(upload_id, relative_path, file_size) VALUES (?, ?, ?)",
-                [(upload_id, item.path, item.size) for item in manifest.files],
+                """
+                INSERT INTO upload_files(upload_id, relative_path, storage_path, file_size)
+                VALUES (?, ?, ?, ?)
+                """,
+                [
+                    (upload_id, item.path, storage_paths[item.path], item.size)
+                    for item in manifest.files
+                ],
             )
             connection.commit()
         except HTTPException:
@@ -291,7 +336,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
         with database.connect(db_path) as connection:
             file_row = connection.execute(
                 """
-                SELECT f.file_size, f.uploaded FROM upload_files f
+                SELECT f.file_size, f.uploaded, f.storage_path FROM upload_files f
                 JOIN upload_sessions s ON s.id = f.upload_id
                 WHERE f.upload_id = ? AND f.relative_path = ?
                 """,
@@ -303,7 +348,10 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             raise HTTPException(status_code=409, detail="This file was already uploaded.")
 
         expected_size = file_row["file_size"]
-        destination = storage.safe_child(uploads_root / upload_id, normalized)
+        try:
+            destination = storage.safe_child(uploads_root / upload_id, file_row["storage_path"])
+        except storage.InvalidPath as error:
+            raise HTTPException(status_code=409, detail="The upload storage path is invalid.") from error
         destination.parent.mkdir(parents=True, exist_ok=True)
         written = 0
         try:
@@ -346,23 +394,27 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
         try:
             connection.execute("BEGIN IMMEDIATE")
             session = connection.execute(
-                "SELECT course_name FROM upload_sessions WHERE id = ?", (upload_id,)
+                "SELECT course_name, storage_dir FROM upload_sessions WHERE id = ?", (upload_id,)
             ).fetchone()
             if session is None:
                 raise HTTPException(status_code=404, detail="Upload session not found.")
             files = connection.execute(
-                "SELECT relative_path, file_size, uploaded FROM upload_files WHERE upload_id = ?",
+                """
+                SELECT relative_path, storage_path, file_size, uploaded
+                FROM upload_files WHERE upload_id = ?
+                """,
                 (upload_id,),
             ).fetchall()
             if not files or any(not row["uploaded"] for row in files):
                 raise HTTPException(status_code=409, detail="Not all declared files have been uploaded.")
             for row in files:
-                candidate = storage.safe_child(stage, row["relative_path"], must_exist=True)
+                candidate = storage.safe_child(stage, row["storage_path"], must_exist=True)
                 if not candidate.is_file() or candidate.stat().st_size != row["file_size"]:
                     raise HTTPException(status_code=409, detail="An uploaded file is missing or has changed.")
 
             course_name = session["course_name"]
-            final_path = storage.safe_course_directory(courses_root, course_name)
+            storage_dir = session["storage_dir"]
+            final_path = storage.safe_course_directory(courses_root, storage_dir)
             if final_path.exists() or connection.execute(
                 "SELECT 1 FROM courses WHERE name = ?", (course_name,)
             ).fetchone():
@@ -373,20 +425,21 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             storage.atomic_move(stage, final_path)
             moved = True
             cursor = connection.execute(
-                "INSERT INTO courses(name, storage_dir) VALUES (?, ?)", (course_name, course_name)
+                "INSERT INTO courses(name, storage_dir) VALUES (?, ?)", (course_name, storage_dir)
             )
             course_id = cursor.lastrowid
             lesson_records = []
             for ordinal, row in enumerate(video_files):
-                relative = row["relative_path"]
-                pure_path = PurePosixPath(relative)
+                original_path = row["relative_path"]
+                storage_path = row["storage_path"]
+                pure_path = PurePosixPath(original_path)
                 section = " / ".join(pure_path.parent.parts) if pure_path.parent.parts else "Course lessons"
                 lesson_records.append((
                     course_id,
-                    relative,
+                    storage_path,
                     pure_path.stem,
                     section,
-                    storage.video_media_type(relative),
+                    storage.video_media_type(original_path),
                     row["file_size"],
                     ordinal,
                 ))
@@ -446,7 +499,9 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             connection.execute(
                 """
                 UPDATE lessons
-                SET position = ?, duration = ?, completed = ?, updated_at = CURRENT_TIMESTAMP
+                SET position = ?, duration = ?, completed = ?,
+                    updated_at = CURRENT_TIMESTAMP,
+                    last_watched_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
                 WHERE id = ?
                 """,
                 (position, duration, int(completed), lesson_id),

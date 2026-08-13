@@ -90,6 +90,7 @@ h2 { font-size: 1.2rem; }
   background: var(--surface);
 }
 .course-card:hover { border-color: #596171; background: #1b1f26; }
+.course-card-main { display: block; }
 .course-card-body { flex: 1; min-width: 0; padding: 1rem; }
 .course-card h2 { overflow: hidden; margin-bottom: .2rem; text-overflow: ellipsis; white-space: nowrap; font-size: 1.05rem; }
 .course-card p { margin-bottom: .75rem; font-size: .88rem; }
@@ -99,6 +100,11 @@ progress::-webkit-progress-bar { background: #2b3038; }
 progress::-webkit-progress-value { background: var(--accent); }
 progress::-moz-progress-bar { background: var(--accent); }
 .progress-row span { min-width: 2.5rem; color: var(--muted); font-size: .82rem; text-align: right; }
+.continue-link { display: flex; align-items: center; gap: .65rem; min-width: 0; padding: .65rem 1rem; border-top: 1px solid var(--border); color: var(--muted); font-size: .82rem; }
+.continue-link:hover { color: var(--text); background: var(--surface-raised); }
+.continue-label { color: var(--accent-hover); font-weight: 700; }
+.continue-link strong { overflow: hidden; flex: 1; min-width: 0; color: var(--text); text-overflow: ellipsis; white-space: nowrap; }
+.continue-link small { flex: 0 0 auto; }
 
 .empty-state { padding: 3.5rem 1.5rem; border: 1px dashed #4b515d; background: var(--surface); text-align: center; }
 .empty-state h2 { margin-bottom: .3rem; }
@@ -210,6 +216,8 @@ body[data-page="watch"] .page-shell { width: min(1180px, calc(100% - 2rem)); pad
   .lesson-row > .completion-toggle { align-self: flex-end; }
   .lesson-navigation { grid-template-columns: 1fr; }
   .nav-lesson.next { text-align: left; }
+  .continue-link { flex-wrap: wrap; }
+  .continue-link strong { flex-basis: calc(100% - 6rem); }
 }
 
 @media (max-width: 390px) {

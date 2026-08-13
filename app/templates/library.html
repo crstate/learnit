@@ -17,16 +17,26 @@
 {% if courses %}
 <section class="course-grid" aria-label="Courses">
   {% for course in courses %}
-  <a class="course-card" href="/courses/{{ course.id }}">
-    <div class="course-card-body">
+  <article class="course-card">
+    <a class="course-card-main" href="/courses/{{ course.id }}">
+      <div class="course-card-body">
       <h2>{{ course.name }}</h2>
       <p class="muted">{{ course.lesson_count }} lesson{% if course.lesson_count != 1 %}s{% endif %}</p>
       <div class="progress-row">
         <progress value="{{ course.progress_percent }}" max="100" aria-label="{{ course.progress_percent }}% complete"></progress>
         <span>{{ course.progress_percent }}%</span>
       </div>
-    </div>
-  </a>
+      </div>
+    </a>
+    {% if course.continue_lesson %}
+    <a class="continue-link" href="/lessons/{{ course.continue_lesson.id }}">
+      <span class="continue-label">Continue</span>
+      <strong>{{ course.continue_lesson.title }}</strong>
+      <small>{{ (course.continue_lesson.position / 60) | int }}:{{ '%02d' | format((course.continue_lesson.position % 60) | int) }}</small>
+      <span aria-hidden="true">›</span>
+    </a>
+    {% endif %}
+  </article>
   {% endfor %}
 </section>
 {% else %}
@@ -50,6 +60,6 @@
     <span id="upload-status">Preparing files…</span>
     <strong id="upload-percent">0%</strong>
   </div>
-  <p class="muted upload-note">Keep this page open until the upload finishes.</p>
+  <p class="muted upload-note">Keep this page open until the upload finishes. Server filenames are stored in portable snake_case.</p>
 </dialog>
 {% endblock %}

@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import threading
+import unicodedata
 import uuid
 from pathlib import Path, PurePosixPath
 
@@ -25,6 +26,7 @@ SUPPORTED_VIDEO_TYPES = {
 }
 CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
 NATURAL_PARTS = re.compile(r"(\d+)")
+NON_STORAGE_CHARACTERS = re.compile(r"[^a-z0-9]+")
 MAX_PATH_BYTES = 4096
 MAX_SEGMENT_BYTES = 255
 STREAM_CHUNK_SIZE = 1024 * 1024
@@ -74,6 +76,114 @@ def validate_relative_path(raw_path: str) -> str:
     if normalized != raw_path:
         raise InvalidPath("The file path is not normalized.")
     return normalized
+
+
+def _ascii_text(value: str) -> str:
+    replacements = str.maketrans({
+        "ß": "ss", "ẞ": "SS", "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE",
+        "ø": "o", "Ø": "O", "ł": "l", "Ł": "L", "đ": "d", "Đ": "D",
+    })
+    normalized = unicodedata.normalize("NFKD", value.translate(replacements))
+    output: list[str] = []
+    for character in normalized:
+        if ord(character) < 128:
+            output.append(character)
+        elif unicodedata.combining(character):
+            continue
+        else:
+            # Unsupported scripts and typographic punctuation remain word boundaries
+            # instead of silently joining the surrounding ASCII text.
+            output.append(" ")
+    return "".join(output)
+
+
+def _snake_text(value: str, fallback: str) -> str:
+    converted = NON_STORAGE_CHARACTERS.sub("_", _ascii_text(value).lower()).strip("_")
+    return converted or fallback
+
+
+def normalize_storage_component(name: str, fallback: str, *, file_name: bool = False) -> str:
+    """Create a portable ASCII snake_case name while retaining a final extension."""
+    if file_name:
+        dot = name.rfind(".")
+        if 0 < dot < len(name) - 1:
+            stem = _snake_text(name[:dot], fallback)
+            extension = _snake_text(name[dot + 1 :], "")[:32]
+            if extension:
+                stem = stem[: MAX_SEGMENT_BYTES - len(extension) - 1].rstrip("_") or fallback
+                candidate = f"{stem}.{extension}"
+            else:
+                candidate = stem
+        else:
+            candidate = _snake_text(name, fallback)
+    else:
+        candidate = _snake_text(name, fallback)
+    return candidate[:MAX_SEGMENT_BYTES].rstrip("_.") or fallback
+
+
+def unique_storage_component(
+    preferred: str,
+    used_names: set[str],
+    *,
+    file_name: bool = False,
+) -> str:
+    """Reserve a case-insensitively unique component, suffixing before an extension."""
+    dot = preferred.rfind(".") if file_name else -1
+    if dot > 0:
+        stem, extension = preferred[:dot], preferred[dot:]
+    else:
+        stem, extension = preferred, ""
+    number = 1
+    while True:
+        suffix = "" if number == 1 else f"_{number}"
+        if len(extension) + len(suffix) >= MAX_SEGMENT_BYTES:
+            extension = extension[: MAX_SEGMENT_BYTES - len(suffix) - 1]
+        available = MAX_SEGMENT_BYTES - len(extension) - len(suffix)
+        candidate_stem = stem[:available].rstrip("_") or "file"
+        candidate = f"{candidate_stem}{suffix}{extension}"
+        if candidate.casefold() not in used_names:
+            used_names.add(candidate.casefold())
+            return candidate
+        number += 1
+
+
+def build_storage_paths(relative_paths: list[str]) -> dict[str, str]:
+    """Map validated browser paths to deterministic, collision-free storage paths."""
+    mappings: dict[str, str] = {}
+    directory_mappings: dict[tuple[tuple[str, ...], str], str] = {}
+    used_by_parent: dict[tuple[str, ...], set[str]] = {}
+
+    for relative_path in sorted(relative_paths, key=natural_key):
+        original_parts = PurePosixPath(validate_relative_path(relative_path)).parts
+        original_parent: tuple[str, ...] = ()
+        storage_parent: tuple[str, ...] = ()
+        storage_parts: list[str] = []
+
+        for original_part in original_parts[:-1]:
+            mapping_key = (original_parent, original_part)
+            storage_part = directory_mappings.get(mapping_key)
+            if storage_part is None:
+                preferred = normalize_storage_component(original_part, "folder")
+                storage_part = unique_storage_component(
+                    preferred,
+                    used_by_parent.setdefault(storage_parent, set()),
+                )
+                directory_mappings[mapping_key] = storage_part
+            storage_parts.append(storage_part)
+            original_parent += (original_part,)
+            storage_parent += (storage_part,)
+
+        preferred_file = normalize_storage_component(original_parts[-1], "file", file_name=True)
+        storage_file = unique_storage_component(
+            preferred_file,
+            used_by_parent.setdefault(storage_parent, set()),
+            file_name=True,
+        )
+        storage_path = "/".join((*storage_parts, storage_file))
+        if len(storage_path.encode("utf-8")) > MAX_PATH_BYTES:
+            raise InvalidPath("The normalized file path is too long.")
+        mappings[relative_path] = validate_relative_path(storage_path)
+    return mappings
 
 
 def safe_child(base: Path, relative_path: str, *, must_exist: bool = False) -> Path:

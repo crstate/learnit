@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from pathlib import Path
 
 from app.main import create_app
-from app import storage
+from app import database, storage
 from conftest import ASGITestClient
 
 
@@ -18,6 +18,37 @@ def test_first_start_creates_database_and_directories(client: ASGITestClient, da
     assert (data_dir / ".trash").is_dir()
     assert (data_dir / ".compatible").is_dir()
     assert "Your library is empty" in client.get("/").text
+
+
+def test_storage_names_are_ascii_snake_case_and_collision_safe():
+    assert storage.normalize_storage_component("Corso Trading Avanzato", "course") == "corso_trading_avanzato"
+    assert storage.normalize_storage_component(
+        "Cos’è il Trading?.MKV", "file", file_name=True
+    ) == "cos_e_il_trading.mkv"
+    assert storage.normalize_storage_component("💡", "folder") == "folder"
+
+    mappings = storage.build_storage_paths([
+        "A B/Lèzione?.MP4",
+        "A B/Lezione!.mp4",
+        "A-B/Lezione!.mp4",
+        "README",
+        "read me",
+    ])
+    assert mappings == {
+        "A B/Lezione!.mp4": "a_b/lezione.mp4",
+        "A B/Lèzione?.MP4": "a_b/lezione_2.mp4",
+        "A-B/Lezione!.mp4": "a_b_2/lezione.mp4",
+        "read me": "read_me",
+        "README": "readme",
+    }
+
+    long_stem = "a" * 250
+    long_paths = storage.build_storage_paths([f"{long_stem}!.MP4", f"{long_stem}?.MP4"])
+    assert all(path.endswith(".mp4") for path in long_paths.values())
+    assert all(len(path.encode("ascii")) <= storage.MAX_SEGMENT_BYTES for path in long_paths.values())
+    assert len(set(long_paths.values())) == 2
+    odd_extension = storage.build_storage_paths(["x." + ("Y" * 250)])["x." + ("Y" * 250)]
+    assert len(odd_extension.encode("ascii")) <= storage.MAX_SEGMENT_BYTES
 
 
 def test_learnit_title_brand_and_favicon_are_consistent(client: ASGITestClient, upload_course):
@@ -53,9 +84,27 @@ def test_folder_upload_preserves_all_files_and_indexes_natural_order(
         },
     )
     assert result["lesson_count"] == 3
-    course_root = data_dir / "courses" / "Python Course"
-    assert (course_root / "01 Start" / "slides.pdf").read_bytes() == b"%PDF-preserved"
-    assert (course_root / "README.txt").read_bytes() == b"also preserved"
+    course_root = data_dir / "courses" / "python_course"
+    assert (course_root / "01_start" / "slides.pdf").read_bytes() == b"%PDF-preserved"
+    assert (course_root / "readme.txt").read_bytes() == b"also preserved"
+
+    with sqlite3.connect(data_dir / "app.db") as connection:
+        connection.row_factory = sqlite3.Row
+        course_row = connection.execute(
+            "SELECT name, storage_dir FROM courses WHERE id = ?", (result["course_id"],)
+        ).fetchone()
+        lesson_rows = connection.execute(
+            "SELECT relative_path, title, section FROM lessons WHERE course_id = ? ORDER BY ordinal",
+            (result["course_id"],),
+        ).fetchall()
+    assert dict(course_row) == {"name": "Python Course", "storage_dir": "python_course"}
+    assert [row["relative_path"] for row in lesson_rows] == [
+        "01_start/welcome.m4v",
+        "02_basics/2_variables.webm",
+        "02_basics/10_loops.mp4",
+    ]
+    assert [row["title"] for row in lesson_rows] == ["Welcome", "2 Variables", "10 Loops"]
+    assert [row["section"] for row in lesson_rows] == ["01 Start", "02 Basics", "02 Basics"]
 
     page = client.get(f"/courses/{result['course_id']}")
     assert page.status_code == 200
@@ -93,6 +142,50 @@ def test_common_video_containers_are_indexed(client: ASGITestClient, upload_cour
     page = client.get(f"/courses/{result['course_id']}").text
     for title in ("Matroska", "QuickTime", "AVI", "Ogg", "MPEG", "Transport"):
         assert title in page
+
+
+def test_normalized_course_and_file_collisions_get_stable_suffixes(
+    client: ASGITestClient, data_dir: Path, upload_course
+):
+    first = upload_course(
+        "C++",
+        {
+            "A B/Lesson!.mp4": b"one",
+            "A B/Lesson?.MP4": b"two",
+            "A-B/Lesson!.mp4": b"three",
+        },
+    )
+    second = upload_course("C#", {"Lesson.mp4": b"four"})
+
+    assert (data_dir / "courses" / "c" / "a_b" / "lesson.mp4").read_bytes() == b"one"
+    assert (data_dir / "courses" / "c" / "a_b" / "lesson_2.mp4").read_bytes() == b"two"
+    assert (data_dir / "courses" / "c" / "a_b_2" / "lesson.mp4").read_bytes() == b"three"
+    assert (data_dir / "courses" / "c_2" / "lesson.mp4").read_bytes() == b"four"
+    assert "C++" in client.get(f"/courses/{first['course_id']}").text
+    assert "C#" in client.get(f"/courses/{second['course_id']}").text
+
+
+def test_open_upload_sessions_reserve_colliding_storage_directories(
+    client: ASGITestClient, data_dir: Path
+):
+    upload_ids = []
+    for course_name in ("A+B", "A#B"):
+        response = client.post(
+            "/api/uploads",
+            json={"course_name": course_name, "files": [{"path": "Lesson.mp4", "size": 1}]},
+        )
+        assert response.status_code == 201
+        upload_ids.append(response.json()["upload_id"])
+
+    with sqlite3.connect(data_dir / "app.db") as connection:
+        storage_dirs = [
+            row[0] for row in connection.execute(
+                "SELECT storage_dir FROM upload_sessions ORDER BY created_at, rowid"
+            )
+        ]
+    assert storage_dirs == ["a_b", "a_b_2"]
+    for upload_id in upload_ids:
+        assert client.delete(f"/api/uploads/{upload_id}").status_code == 204
 
 
 def test_duplicate_course_is_rejected_without_changing_existing(client: ASGITestClient, upload_course):
@@ -150,6 +243,80 @@ def test_undeclared_incomplete_and_size_mismatched_uploads(client: ASGITestClien
     assert not (data_dir / ".uploads" / upload_id / "video.mp4").exists()
     assert client.delete(f"/api/uploads/{upload_id}").status_code == 204
     assert not (data_dir / ".uploads" / upload_id).exists()
+
+
+def test_existing_schema_and_open_upload_sessions_are_migrated(tmp_path: Path):
+    data_dir = tmp_path / "legacy-data"
+    data_dir.mkdir()
+    db_path = data_dir / "app.db"
+    with sqlite3.connect(db_path) as connection:
+        connection.executescript(
+            """
+            PRAGMA foreign_keys = ON;
+            CREATE TABLE courses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                storage_dir TEXT NOT NULL UNIQUE,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE lessons (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+                relative_path TEXT NOT NULL,
+                title TEXT NOT NULL,
+                section TEXT NOT NULL,
+                media_type TEXT NOT NULL,
+                file_size INTEGER NOT NULL,
+                ordinal INTEGER NOT NULL,
+                position REAL NOT NULL DEFAULT 0,
+                duration REAL NOT NULL DEFAULT 0,
+                completed INTEGER NOT NULL DEFAULT 0,
+                manual_completion INTEGER,
+                updated_at TEXT,
+                UNIQUE(course_id, relative_path)
+            );
+            CREATE TABLE upload_sessions (
+                id TEXT PRIMARY KEY,
+                course_name TEXT NOT NULL COLLATE NOCASE,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE upload_files (
+                upload_id TEXT NOT NULL REFERENCES upload_sessions(id) ON DELETE CASCADE,
+                relative_path TEXT NOT NULL,
+                file_size INTEGER NOT NULL,
+                uploaded INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(upload_id, relative_path)
+            );
+            INSERT INTO courses(id, name, storage_dir) VALUES (1, 'Legacy Course', 'Legacy Course');
+            INSERT INTO lessons(
+                course_id, relative_path, title, section, media_type, file_size, ordinal,
+                position, duration, updated_at
+            ) VALUES (1, 'Chapter One/Lesson File.mp4', 'Lesson File', 'Chapter One',
+                      'video/mp4', 4, 0, 25, 100, '2025-01-02 03:04:05');
+            INSERT INTO upload_sessions(id, course_name) VALUES (
+                '00000000-0000-0000-0000-000000000001', 'Open Upload'
+            );
+            INSERT INTO upload_files(upload_id, relative_path, file_size) VALUES (
+                '00000000-0000-0000-0000-000000000001', 'Folder/File.mp4', 10
+            );
+            """
+        )
+
+    database.initialize(db_path)
+    with sqlite3.connect(db_path) as connection:
+        connection.row_factory = sqlite3.Row
+        lesson = connection.execute(
+            "SELECT last_watched_at FROM lessons WHERE id = 1"
+        ).fetchone()
+        session = connection.execute(
+            "SELECT storage_dir FROM upload_sessions"
+        ).fetchone()
+        upload_file = connection.execute(
+            "SELECT storage_path FROM upload_files"
+        ).fetchone()
+    assert lesson["last_watched_at"] == "2025-01-02 03:04:05"
+    assert session["storage_dir"] == "Open Upload"
+    assert upload_file["storage_path"] == "Folder/File.mp4"
 
 
 def test_full_and_range_video_streaming(client: ASGITestClient, upload_course):
@@ -300,6 +467,86 @@ def test_progress_resume_completion_and_navigation(client: ASGITestClient, uploa
     assert "Mark incomplete" in client.get(f"/courses/{course['course_id']}").text
 
 
+def test_library_continue_action_tracks_latest_incomplete_lesson_per_course(
+    client: ASGITestClient, data_dir: Path, upload_course
+):
+    first_course = upload_course(
+        "First Course", {"01 First.mp4": b"first", "02 Latest.mp4": b"latest"}
+    )
+    second_course = upload_course("Second Course", {"Only Lesson.mp4": b"only"})
+
+    first_page = client.get(f"/courses/{first_course['course_id']}").text
+    first_ids = [
+        int(link.split('"', 1)[0]) for link in first_page.split('href="/lessons/')[1:]
+    ]
+    second_page = client.get(f"/courses/{second_course['course_id']}").text
+    second_id = int(second_page.split('href="/lessons/', 1)[1].split('"', 1)[0])
+
+    assert 'class="continue-link"' not in client.get("/").text
+    client.put(f"/api/lessons/{first_ids[0]}/progress", json={"position": 20, "duration": 100})
+    client.put(f"/api/lessons/{first_ids[1]}/progress", json={"position": 30, "duration": 100})
+    client.put(f"/api/lessons/{second_id}/progress", json={"position": 40, "duration": 100})
+    with sqlite3.connect(data_dir / "app.db") as connection:
+        connection.execute(
+            "UPDATE lessons SET last_watched_at = '2025-01-01 10:00:00.000' WHERE id = ?",
+            (first_ids[0],),
+        )
+        connection.execute(
+            "UPDATE lessons SET last_watched_at = '2025-01-01 11:00:00.000' WHERE id = ?",
+            (first_ids[1],),
+        )
+
+    library = client.get("/").text
+    assert library.count('class="continue-link"') == 2
+    assert f'class="continue-link" href="/lessons/{first_ids[1]}"' in library
+    assert f'class="continue-link" href="/lessons/{second_id}"' in library
+    assert "02 Latest" in library
+    assert "0:30" in library
+
+    client.put(f"/api/lessons/{first_ids[1]}/completion", json={"completed": True})
+    library = client.get("/").text
+    assert f'class="continue-link" href="/lessons/{first_ids[0]}"' in library
+    client.put(f"/api/lessons/{first_ids[0]}/completion", json={"completed": True})
+    library = client.get("/").text
+    assert f'href="/lessons/{first_ids[0]}"' not in library
+    assert f'href="/lessons/{first_ids[1]}"' not in library
+
+    with sqlite3.connect(data_dir / "app.db") as connection:
+        watched = connection.execute(
+            "SELECT last_watched_at FROM lessons WHERE id = ?", (second_id,)
+        ).fetchone()[0]
+    assert watched is not None
+
+
+def test_legacy_paths_with_spaces_still_stream_and_delete(
+    client: ASGITestClient, data_dir: Path
+):
+    assert client.get("/health").status_code == 200
+    course_root = data_dir / "courses" / "Legacy Course"
+    video_path = course_root / "Chapter One" / "Lesson File.mp4"
+    video_path.parent.mkdir(parents=True)
+    video_path.write_bytes(b"legacy")
+    with sqlite3.connect(data_dir / "app.db") as connection:
+        course_id = connection.execute(
+            "INSERT INTO courses(name, storage_dir) VALUES (?, ?)",
+            ("Legacy Course", "Legacy Course"),
+        ).lastrowid
+        lesson_id = connection.execute(
+            """
+            INSERT INTO lessons(
+                course_id, relative_path, title, section, media_type, file_size, ordinal
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (course_id, "Chapter One/Lesson File.mp4", "Lesson File", "Chapter One", "video/mp4", 6, 0),
+        ).lastrowid
+
+    response = client.get(f"/api/lessons/{lesson_id}/video")
+    assert response.status_code == 200
+    assert response.content == b"legacy"
+    assert client.delete(f"/api/courses/{course_id}").status_code == 204
+    assert not course_root.exists()
+
+
 def test_invalid_lesson_ids_do_not_access_files(client: ASGITestClient):
     assert client.get("/api/lessons/999999/video").status_code == 404
     assert client.head("/api/lessons/999999/video").status_code == 404
@@ -318,7 +565,7 @@ def test_course_delete_removes_files_rows_and_progress(client: ASGITestClient, d
     client.put(f"/api/lessons/{lesson_id}/progress", json={"position": 9, "duration": 10})
 
     assert client.delete(f"/api/courses/{result['course_id']}").status_code == 204
-    assert not (data_dir / "courses" / "Delete Me").exists()
+    assert not (data_dir / "courses" / "delete_me").exists()
     assert client.get(f"/courses/{result['course_id']}").status_code == 404
     assert client.get(f"/api/lessons/{lesson_id}/video").status_code == 404
     with sqlite3.connect(data_dir / "app.db") as connection:
