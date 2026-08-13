@@ -1,6 +1,6 @@
-# LearnIt
+# LearnIT
 
-LearnIt is a small, self-hosted library for personal video courses. Select a whole folder in the browser, keep its original layout on disk, watch with the native HTML5 player, and resume from the last saved point.
+LearnIT is a small, self-hosted library for personal video courses. Select a whole folder in the browser, keep its original layout on disk, watch with the native HTML5 player, and resume from the last saved point.
 
 It intentionally has no accounts, transcoding, cloud storage, or external services. Run it only on a trusted home network or behind access controls you manage separately.
 
@@ -88,13 +88,15 @@ If the GHCR package is private, configure `ghcr.io` under **Registries** in Port
 
 ## Build and publish images
 
-The GitHub Actions workflow in `.github/workflows/publish-container.yml` publishes `linux/amd64` and `linux/arm64` images to `ghcr.io/<repository-owner>/learnit` on pushes to `main`, version tags such as `v1.0.0`, and manual workflow runs. It publishes these tags:
+The GitHub Actions workflow in `.github/workflows/publish-container.yml` publishes a `linux/amd64` image to `ghcr.io/<repository-owner>/learnit` on pushes to `main`, version tags such as `v1.0.0`, and manual workflow runs. It publishes these tags:
 
 - `latest` for the default branch
 - the Git version tag for releases
 - `sha-<commit>` for immutable deployments
 
 After the first workflow run, set the GHCR package visibility to public in its package settings for anonymous Docker and Portainer pulls. Alternatively, leave it private and authenticate the target Docker host or Portainer registry.
+
+The published image requires an AMD64/x86-64 Docker host. ARM devices such as Raspberry Pi are intentionally not included, which keeps the build and publish workflow much faster. The workflow also caches the one-time FFmpeg build, so normal application-only changes reuse it.
 
 For another owner or registry, set `LEARNIT_IMAGE`, for example:
 
@@ -117,7 +119,7 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 - Playback position is saved about every five seconds and on pause, seek, navigation, and completion. Reaching 90% marks a lesson complete. Lessons can also be marked complete or incomplete manually from the course and player pages; a manual choice takes precedence over automatic completion. Completed lessons reopen from the beginning.
 - Deleting a course permanently removes its files and progress.
 
-The player uses each original video as-is. Browser codec support still applies: recognizing a container such as MKV, MOV, or AVI does not guarantee that every browser supports the codecs inside it. LearnIt does not transcode videos.
+The player uses each original video as-is. Browser codec support still applies: recognizing a container such as MKV, MOV, or AVI does not guarantee that every browser supports the codecs inside it. LearnIT does not transcode videos.
 
 On iPhone and iPad, MKV and several legacy containers are remuxed on demand into MP4 without re-encoding the audio or video. The original remains untouched and the generated copy is cached under `/data/.compatible`, so the first play can take a few seconds and uses additional disk space. Deleting a course also deletes its compatibility cache. A source whose codecs cannot be copied into an iOS-compatible MP4 still requires external conversion.
 

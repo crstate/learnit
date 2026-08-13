@@ -1,5 +1,4 @@
 {% extends "base.html" %}
-{% block title %}{{ course.name }} · LearnIt{% endblock %}
 {% block page %}course{% endblock %}
 {% block content %}
 <nav class="breadcrumbs" aria-label="Breadcrumb">
@@ -8,7 +7,6 @@
 
 <section class="course-heading">
   <div>
-    <p class="eyebrow">Course</p>
     <h1>{{ course.name }}</h1>
     <p class="muted">{{ course.completed_count }} of {{ course.lesson_count }} lessons completed</p>
   </div>

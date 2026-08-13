@@ -23,8 +23,9 @@ RUN curl --fail --location --silent --show-error --retry 5 --retry-all-errors \
        --enable-muxer=mp4 \
        --enable-parser=aac,h264,hevc,mpeg4video,mpegaudio,mpegvideo \
        --enable-bsf=aac_adtstoasc,extract_extradata \
-    && make -j2 \
-    && make install
+    && make -j"$(nproc)" \
+    && make install \
+    && rm -rf "/tmp/ffmpeg-${FFMPEG_VERSION}" /tmp/ffmpeg.tar.xz
 
 FROM python:3.12-slim
 

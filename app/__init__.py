@@ -1,2 +1,1 @@
-"""LearnIt personal course library."""
-
+"""LearnIT personal course library."""

@@ -168,7 +168,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
         _cleanup_stale_uploads(db_path, uploads_root)
         yield
 
-    application = FastAPI(title="LearnIt", lifespan=lifespan)
+    application = FastAPI(title="LearnIT", lifespan=lifespan)
     application.state.db_path = db_path
     application.state.courses_root = courses_root
     application.state.uploads_root = uploads_root

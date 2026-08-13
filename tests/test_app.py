@@ -20,6 +20,25 @@ def test_first_start_creates_database_and_directories(client: ASGITestClient, da
     assert "Your library is empty" in client.get("/").text
 
 
+def test_learnit_title_brand_and_favicon_are_consistent(client: ASGITestClient, upload_course):
+    result = upload_course("Branded Course", {"Lesson.mp4": b"video"})
+    course_page = client.get(f"/courses/{result['course_id']}").text
+    lesson_id = int(course_page.split('href="/lessons/', 1)[1].split('"', 1)[0])
+
+    for path in ("/", f"/courses/{result['course_id']}", f"/lessons/{lesson_id}", "/missing"):
+        page = client.get(path).text
+        assert page.count("<title>LearnIT</title>") == 1
+        assert page.count("<title>") == 1
+        assert 'aria-label="LearnIT library"' in page
+        assert ">LearnIT</span>" in page
+        assert 'rel="icon" href="http://testserver/static/favicon.svg"' in page
+
+    favicon = client.get("/static/favicon.svg")
+    assert favicon.status_code == 200
+    assert favicon.headers["content-type"].startswith("image/svg+xml")
+    assert b"<svg" in favicon.content
+
+
 def test_folder_upload_preserves_all_files_and_indexes_natural_order(
     client: ASGITestClient, data_dir: Path, upload_course
 ):
@@ -210,6 +229,8 @@ def test_ios_gets_cached_mp4_remux_without_reencoding(
     assert f'src="/api/lessons/{lesson_id}/video"' in watch_page
     assert "<source" not in watch_page
     assert 'id="fullscreen-button"' in watch_page
+    assert '<details class="course-sidebar">' in watch_page
+    assert "On iPhone" not in watch_page
 
     assert client.delete(f"/api/courses/{result['course_id']}").status_code == 204
     assert not (data_dir / ".compatible" / f"course-{result['course_id']}").exists()

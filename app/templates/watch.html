@@ -1,11 +1,8 @@
 {% extends "base.html" %}
-{% block title %}{{ lesson.title }} · {{ course.name }}{% endblock %}
 {% block page %}watch{% endblock %}
 {% block content %}
-<nav class="breadcrumbs" aria-label="Breadcrumb">
-  <a href="/">Library</a><span aria-hidden="true">/</span>
-  <a href="/courses/{{ course.id }}">{{ course.name }}</a><span aria-hidden="true">/</span>
-  <span>{{ lesson.title }}</span>
+<nav class="breadcrumbs focus-breadcrumbs" aria-label="Breadcrumb">
+  <a href="/courses/{{ course.id }}">← {{ course.name }}</a>
 </nav>
 
 <div class="watch-layout">
@@ -20,7 +17,6 @@
       <div id="player-status" class="player-status" role="status">Loading video…</div>
     </div>
     <div class="player-actions">
-      <span class="player-hint">On iPhone, the first play may prepare an optimized MP4 copy.</span>
       <button id="fullscreen-button" class="button button-secondary fullscreen-button" type="button" disabled>
         <span aria-hidden="true">⛶</span> Full screen
       </button>
@@ -50,11 +46,12 @@
     </nav>
   </section>
 
-  <aside class="course-sidebar">
-    <div class="sidebar-head">
-      <p class="eyebrow">Course contents</p>
-      <h2>{{ course.name }}</h2>
-    </div>
+  <details class="course-sidebar">
+    <summary class="sidebar-head">
+      <span>Course contents</span>
+      <strong>{{ course.name }}</strong>
+    </summary>
+    <div class="sidebar-body">
     {% for section in sections %}
     <div class="sidebar-section">
       <h3>{{ section.name }}</h3>
@@ -70,6 +67,7 @@
       </ol>
     </div>
     {% endfor %}
-  </aside>
+    </div>
+  </details>
 </div>
 {% endblock %}
