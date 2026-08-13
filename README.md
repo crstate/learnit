@@ -36,8 +36,8 @@ requirements.txt
 The default stack pulls `ghcr.io/crstate/learnit:latest`; the server does not need the source code or a Docker build environment. Copy `docker-compose.yml` to the server, create the persistent directory, and start it:
 
 ```bash
-sudo mkdir -p /data
-sudo chown 1000:1000 /data
+sudo mkdir -p /home/cris/learnit_data
+sudo chown 1000:1000 /home/cris/learnit_data
 docker compose pull
 docker compose up -d
 ```
@@ -56,13 +56,13 @@ docker compose up -d
 
 ### Configuration
 
-All deployment settings are written directly in `docker-compose.yml`; no `.env` file or Portainer environment-variable setup is required. The included values use port `8000`, host storage `/data`, container user `1000:1000`, and image `ghcr.io/crstate/learnit:latest`.
+All deployment settings are written directly in `docker-compose.yml`; no `.env` file or Portainer environment-variable setup is required. The included values use host storage `/home/cris/learnit_data`, container user `1000:1000`, and image `ghcr.io/crstate/learnit:latest`.
 
 To customize the deployment, edit those values directly in the Compose file before deployment. If the server uses a different UID/GID, update `user: "1000:1000"` and grant that identity ownership of the host directory used as the volume source.
 
 ## Portainer Stack
 
-1. Create `/data` on the Docker host and give UID/GID 1000 write access, or edit the volume source and `user` values directly in the Compose file.
+1. Create `/home/cris/learnit_data` on the Docker host and give UID/GID 1000 write access, or edit the volume source and `user` values directly in the Compose file.
 2. In Portainer, open **Stacks**, choose **Add stack**, select **Web editor**, and paste `docker-compose.yml`. No repository checkout or build context is required.
 3. Deploy the stack and wait for the `learnit` container to report healthy.
 
@@ -107,7 +107,7 @@ Everything persistent is under the configured data directory. For a consistent s
 
 ```bash
 docker compose down
-sudo cp -a /data /path/to/backup/learnit-data
+sudo cp -a /home/cris/learnit_data /path/to/backup/learnit-data
 docker compose up -d
 ```
 

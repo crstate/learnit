@@ -7,11 +7,10 @@ services:
     environment:
       DATA_DIR: /data
     ports:
-      - "8000:8000"
+      - "8001:8000"
     volumes:
-      - type: bind
-        source: /data
-        target: /data
+      # Cartella locale contenente database, corsi e progresso
+      - /home/cris/learnit_data:/data
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
       interval: 30s
