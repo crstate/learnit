@@ -53,6 +53,28 @@ CREATE TABLE IF NOT EXISTS upload_files (
     uploaded INTEGER NOT NULL DEFAULT 0 CHECK (uploaded IN (0, 1)),
     PRIMARY KEY(upload_id, relative_path)
 );
+
+CREATE TABLE IF NOT EXISTS compression_jobs (
+    lesson_id INTEGER PRIMARY KEY REFERENCES lessons(id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'processing', 'completed', 'skipped', 'failed')),
+    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 3),
+    progress REAL NOT NULL DEFAULT 0 CHECK (progress BETWEEN 0 AND 100),
+    source_relative_path TEXT NOT NULL,
+    target_relative_path TEXT,
+    source_size INTEGER NOT NULL CHECK (source_size >= 0),
+    output_size INTEGER,
+    duration REAL,
+    last_error TEXT,
+    next_attempt_at TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    started_at TEXT,
+    finished_at TEXT,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_compression_jobs_queue
+    ON compression_jobs(status, next_attempt_at, created_at);
 """
 
 
@@ -118,5 +140,27 @@ def initialize(db_path: Path) -> None:
             """
             CREATE INDEX IF NOT EXISTS idx_lessons_continue
             ON lessons(course_id, completed, last_watched_at)
+            """
+        )
+        # A process can disappear at any point during FFmpeg execution. Filesystem
+        # reconciliation runs during application startup; the database half is
+        # returned to the durable queue here.
+        connection.execute(
+            """
+            UPDATE compression_jobs
+            SET status = 'pending', progress = 0, next_attempt_at = NULL,
+                last_error = 'Compression was interrupted and will resume.',
+                updated_at = CURRENT_TIMESTAMP
+            WHERE status = 'processing'
+            """
+        )
+        # INSERT OR IGNORE is both the legacy migration and the invariant for
+        # lessons created before compression support existed.
+        connection.execute(
+            """
+            INSERT OR IGNORE INTO compression_jobs(
+                lesson_id, source_relative_path, source_size
+            )
+            SELECT id, relative_path, file_size FROM lessons
             """
         )

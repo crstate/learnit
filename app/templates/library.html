@@ -26,6 +26,7 @@
         <progress value="{{ course.progress_percent }}" max="100" aria-label="{{ course.progress_percent }}% complete"></progress>
         <span>{{ course.progress_percent }}%</span>
       </div>
+      <p class="compression-status" data-compression-course="{{ course.id }}" role="status" hidden></p>
       </div>
     </a>
     {% if course.continue_lesson %}

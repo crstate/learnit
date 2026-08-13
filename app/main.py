@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field, field_validator
 
-from . import database, storage
+from . import compression, database, storage
 from .version import APP_VERSION
 
 
@@ -174,13 +174,26 @@ def _cleanup_stale_uploads(db_path: Path, uploads_root: Path) -> None:
             storage.remove_tree(child)
 
 
-def create_app(data_dir: str | Path | None = None) -> FastAPI:
+def create_app(
+    data_dir: str | Path | None = None,
+    *,
+    compression_enabled: bool = True,
+    ffmpeg_binary: str = "ffmpeg",
+    ffprobe_binary: str = "ffprobe",
+) -> FastAPI:
     configured_data = Path(data_dir or os.getenv("DATA_DIR", "/data")).resolve()
     db_path = configured_data / "app.db"
     courses_root = configured_data / "courses"
     uploads_root = configured_data / ".uploads"
     trash_root = configured_data / ".trash"
     compatibility_root = configured_data / ".compatible"
+    compression_worker = compression.CompressionWorker(
+        db_path,
+        courses_root,
+        compatibility_root,
+        ffmpeg_binary=ffmpeg_binary,
+        ffprobe_binary=ffprobe_binary,
+    )
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
@@ -188,7 +201,14 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             directory.mkdir(parents=True, exist_ok=True)
         database.initialize(db_path)
         _cleanup_stale_uploads(db_path, uploads_root)
-        yield
+        compression.recover_interrupted_jobs(db_path, courses_root)
+        if compression_enabled:
+            compression_worker.start()
+        try:
+            yield
+        finally:
+            if compression_enabled:
+                await compression_worker.stop()
 
     application = FastAPI(title="LearnIT", lifespan=lifespan)
     application.state.db_path = db_path
@@ -196,6 +216,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
     application.state.uploads_root = uploads_root
     application.state.trash_root = trash_root
     application.state.compatibility_root = compatibility_root
+    application.state.compression_worker = compression_worker
     application.mount("/static", StaticFiles(directory=str(APP_ROOT / "static")), name="static")
 
     @application.middleware("http")
@@ -251,6 +272,10 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             return {"status": "ok"}
         except sqlite3.Error as error:
             raise HTTPException(status_code=503, detail="Database unavailable.") from error
+
+    @application.get("/api/compression")
+    async def get_compression_status():
+        return compression.compression_status(db_path)
 
     @application.post("/api/uploads", status_code=201)
     async def create_upload(manifest: UploadManifest):
@@ -452,6 +477,13 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
                 """,
                 lesson_records,
             )
+            connection.execute(
+                """
+                INSERT INTO compression_jobs(lesson_id, source_relative_path, source_size)
+                SELECT id, relative_path, file_size FROM lessons WHERE course_id = ?
+                """,
+                (course_id,),
+            )
             connection.execute("DELETE FROM upload_sessions WHERE id = ?", (upload_id,))
             connection.commit()
         except HTTPException:
@@ -466,6 +498,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             raise HTTPException(status_code=500, detail="Could not finalize the course.") from error
         finally:
             connection.close()
+        compression_worker.wake()
         return {"course_id": course_id, "lesson_count": len(video_files)}
 
     @application.delete("/api/uploads/{upload_id}", status_code=204)
@@ -608,6 +641,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
 
     @application.delete("/api/courses/{course_id}", status_code=204)
     async def delete_course(course_id: int):
+        await compression_worker.cancel_course(course_id)
         connection = database.connect(db_path)
         original: Path | None = None
         trashed: Path | None = None
@@ -634,6 +668,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             raise HTTPException(status_code=500, detail="Could not delete the course.") from error
         finally:
             connection.close()
+            await compression_worker.release_course(course_id)
         if trashed is not None:
             storage.remove_tree(trashed)
         storage.remove_tree(compatibility_root / f"course-{course_id}")

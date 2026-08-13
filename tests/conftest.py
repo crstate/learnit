@@ -47,7 +47,7 @@ def data_dir(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def client(data_dir: Path):
-    yield ASGITestClient(create_app(data_dir))
+    yield ASGITestClient(create_app(data_dir, compression_enabled=False))
 
 
 @pytest.fixture

@@ -24,6 +24,44 @@
     return `Request failed (${response.status})`;
   }
 
+  const compressionElements = Array.from(document.querySelectorAll("[data-compression-course]"));
+  if (compressionElements.length) {
+    async function refreshCompression() {
+      try {
+        const response = await fetch("/api/compression", { cache: "no-store" });
+        if (!response.ok) return;
+        const payload = await response.json();
+        const byCourse = new Map(payload.courses.map(item => [String(item.course_id), item]));
+        compressionElements.forEach(element => {
+          const status = byCourse.get(element.dataset.compressionCourse);
+          if (!status) {
+            element.hidden = true;
+            return;
+          }
+          const remaining = status.pending + status.processing;
+          if (remaining > 0) {
+            const failed = status.failed ? ` · ${status.failed} failed` : "";
+            element.textContent = `Optimizing ${status.finished} of ${status.total} · ${status.percent}%${failed}`;
+            element.classList.toggle("has-error", status.failed > 0);
+            element.hidden = false;
+          } else if (status.failed > 0) {
+            element.textContent = `${status.failed} video${status.failed === 1 ? "" : "s"} could not be optimized`;
+            element.classList.add("has-error");
+            element.hidden = false;
+          } else {
+            element.hidden = true;
+          }
+        });
+      } catch (_) {
+        // Compression is a background enhancement; a status refresh must never
+        // interfere with browsing or playback.
+      }
+    }
+    refreshCompression();
+    const compressionTimer = window.setInterval(refreshCompression, 5000);
+    window.addEventListener("pagehide", () => window.clearInterval(compressionTimer), { once: true });
+  }
+
   if (page === "library") {
     const input = document.getElementById("folder-input");
     const choose = document.getElementById("choose-folder");

@@ -17,6 +17,7 @@
   <div class="progress-label"><span>Course progress</span><strong>{{ course.progress_percent }}%</strong></div>
   <progress value="{{ course.progress_percent }}" max="100"></progress>
 </div>
+<p class="compression-status compression-status-course" data-compression-course="{{ course.id }}" role="status" hidden></p>
 
 <section class="section-list" aria-label="Course contents">
   {% for section in sections %}

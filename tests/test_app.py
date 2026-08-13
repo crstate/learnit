@@ -26,15 +26,15 @@ def test_first_start_creates_database_and_directories(client: ASGITestClient, da
 
 def test_embedded_version_and_release_tag_validation(tmp_path: Path):
     repository_version = Path(__file__).resolve().parent.parent / "VERSION"
-    assert read_version(repository_version) == "1.0.1"
+    assert read_version(repository_version) == "1.1.0"
     assert read_version(tmp_path / "missing-version") == "dev"
     empty_version = tmp_path / "empty-version"
     empty_version.write_text("\n", encoding="utf-8")
     assert read_version(empty_version) == "dev"
 
-    assert validate_release_tag("v1.0.1", repository_version) == "1.0.1"
+    assert validate_release_tag("v1.1.0", repository_version) == "1.1.0"
     with pytest.raises(ValueError, match="does not match VERSION"):
-        validate_release_tag("v1.1.0", repository_version)
+        validate_release_tag("v1.1.1", repository_version)
     invalid_version = tmp_path / "invalid-version"
     invalid_version.write_text("latest\n", encoding="utf-8")
     with pytest.raises(ValueError, match="invalid semantic version"):
@@ -83,7 +83,7 @@ def test_learnit_title_brand_and_favicon_are_consistent(client: ASGITestClient, 
         assert page.count("<title>") == 1
         assert 'aria-label="LearnIT library"' in page
         assert ">LearnIT</span>" in page
-        assert "LearnIT v1.0.1" in page
+        assert "LearnIT v1.1.0" in page
         assert 'rel="icon" href="http://testserver/static/favicon.svg"' in page
 
     favicon = client.get("/static/favicon.svg")
@@ -125,6 +125,17 @@ def test_folder_upload_preserves_all_files_and_indexes_natural_order(
         "02_basics/2_variables.webm",
         "02_basics/10_loops.mp4",
     ]
+
+    status = client.get("/api/compression")
+    assert status.status_code == 200
+    course_status = status.json()["courses"][0]
+    assert course_status["course_id"] == result["course_id"]
+    assert course_status["total"] == 3
+    assert course_status["pending"] == 3
+    assert f'data-compression-course="{result["course_id"]}"' in client.get("/").text
+    assert f'data-compression-course="{result["course_id"]}"' in client.get(
+        f"/courses/{result['course_id']}"
+    ).text
     assert [row["title"] for row in lesson_rows] == ["Welcome", "2 Variables", "10 Loops"]
     assert [row["section"] for row in lesson_rows] == ["01 Start", "02 Basics", "02 Basics"]
 
@@ -336,9 +347,13 @@ def test_existing_schema_and_open_upload_sessions_are_migrated(tmp_path: Path):
         upload_file = connection.execute(
             "SELECT storage_path FROM upload_files"
         ).fetchone()
+        compression_job = connection.execute(
+            "SELECT status, source_relative_path, source_size FROM compression_jobs"
+        ).fetchone()
     assert lesson["last_watched_at"] == "2025-01-02 03:04:05"
     assert session["storage_dir"] == "Open Upload"
     assert upload_file["storage_path"] == "Folder/File.mp4"
+    assert tuple(compression_job) == ("pending", "Chapter One/Lesson File.mp4", 4)
 
 
 def test_full_and_range_video_streaming(client: ASGITestClient, upload_course):
@@ -593,10 +608,11 @@ def test_course_delete_removes_files_rows_and_progress(client: ASGITestClient, d
     with sqlite3.connect(data_dir / "app.db") as connection:
         assert connection.execute("SELECT COUNT(*) FROM courses").fetchone()[0] == 0
         assert connection.execute("SELECT COUNT(*) FROM lessons").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM compression_jobs").fetchone()[0] == 0
 
 
 def test_data_persists_across_application_restart(data_dir: Path):
-    first_client = ASGITestClient(create_app(data_dir))
+    first_client = ASGITestClient(create_app(data_dir, compression_enabled=False))
     response = first_client.post(
         "/api/uploads",
         json={"course_name": "Persistent", "files": [{"path": "Lesson.mp4", "size": 4}]},
@@ -607,7 +623,7 @@ def test_data_persists_across_application_restart(data_dir: Path):
     )
     result = first_client.post(f"/api/uploads/{upload_id}/complete").json()
 
-    second_client = ASGITestClient(create_app(data_dir))
+    second_client = ASGITestClient(create_app(data_dir, compression_enabled=False))
     library = second_client.get("/")
     assert library.status_code == 200
     assert "Persistent" in library.text
