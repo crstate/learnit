@@ -6,7 +6,6 @@ services:
     user: "1000:1000"
     environment:
       DATA_DIR: /data
-      APP_VERSION: "1.0.0"
     ports:
       - "8001:8000"
     volumes:

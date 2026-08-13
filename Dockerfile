@@ -43,6 +43,7 @@ COPY --from=ffmpeg-builder /opt/ffmpeg/bin/ffmpeg /usr/local/bin/ffmpeg
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
+COPY --chown=appuser:appuser VERSION ./VERSION
 COPY --chown=appuser:appuser app ./app
 
 USER appuser

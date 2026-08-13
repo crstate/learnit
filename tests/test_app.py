@@ -5,9 +5,13 @@ import sqlite3
 from types import SimpleNamespace
 from pathlib import Path
 
+import pytest
+
 from app.main import create_app
 from app import database, storage
+from app.version import read_version
 from conftest import ASGITestClient
+from scripts.check_version import validate_release_tag
 
 
 def test_first_start_creates_database_and_directories(client: ASGITestClient, data_dir: Path):
@@ -18,6 +22,23 @@ def test_first_start_creates_database_and_directories(client: ASGITestClient, da
     assert (data_dir / ".trash").is_dir()
     assert (data_dir / ".compatible").is_dir()
     assert "Your library is empty" in client.get("/").text
+
+
+def test_embedded_version_and_release_tag_validation(tmp_path: Path):
+    repository_version = Path(__file__).resolve().parent.parent / "VERSION"
+    assert read_version(repository_version) == "1.0.1"
+    assert read_version(tmp_path / "missing-version") == "dev"
+    empty_version = tmp_path / "empty-version"
+    empty_version.write_text("\n", encoding="utf-8")
+    assert read_version(empty_version) == "dev"
+
+    assert validate_release_tag("v1.0.1", repository_version) == "1.0.1"
+    with pytest.raises(ValueError, match="does not match VERSION"):
+        validate_release_tag("v1.1.0", repository_version)
+    invalid_version = tmp_path / "invalid-version"
+    invalid_version.write_text("latest\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="invalid semantic version"):
+        validate_release_tag("vlatest", invalid_version)
 
 
 def test_storage_names_are_ascii_snake_case_and_collision_safe():
@@ -62,7 +83,7 @@ def test_learnit_title_brand_and_favicon_are_consistent(client: ASGITestClient, 
         assert page.count("<title>") == 1
         assert 'aria-label="LearnIT library"' in page
         assert ">LearnIT</span>" in page
-        assert "LearnIT v1.0.0" in page
+        assert "LearnIT v1.0.1" in page
         assert 'rel="icon" href="http://testserver/static/favicon.svg"' in page
 
     favicon = client.get("/static/favicon.svg")

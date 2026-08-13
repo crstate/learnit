@@ -56,7 +56,7 @@ docker compose up -d
 
 ### Configuration
 
-All deployment settings are written directly in `docker-compose.yml`; no `.env` file or Portainer environment-variable setup is required. The included values use host port `8001`, host storage `/home/cris/learnit_data`, container user `1000:1000`, application version `1.0.0`, and image `ghcr.io/crstate/learnit:latest`.
+All deployment settings are written directly in `docker-compose.yml`; no `.env` file or Portainer environment-variable setup is required. The included values use host port `8001`, host storage `/home/cris/learnit_data`, container user `1000:1000`, and image `ghcr.io/crstate/learnit:latest`.
 
 To customize the deployment, edit those values directly in the Compose file before deployment. If the server uses a different UID/GID, update `user: "1000:1000"` and grant that identity ownership of the host directory used as the volume source.
 
@@ -79,6 +79,8 @@ The GitHub Actions workflow in `.github/workflows/publish-container.yml` publish
 After the first workflow run, set the GHCR package visibility to public in its package settings for anonymous Docker and Portainer pulls. Alternatively, leave it private and authenticate the target Docker host or Portainer registry.
 
 The published image requires an AMD64/x86-64 Docker host. ARM devices such as Raspberry Pi are intentionally not included, which keeps the build and publish workflow much faster. The workflow also caches the one-time FFmpeg build, so normal application-only changes reuse it.
+
+The application version is stored in the repository's `VERSION` file and embedded in the image. Before creating a release, update that file and create the matching `v`-prefixed Git tag, for example `VERSION` `1.1.0` with tag `v1.1.0`. The publish workflow rejects mismatched tags. Portainer does not need a version environment variable; re-pulling and redeploying the image updates the displayed version automatically.
 
 For another owner, registry, or release tag, replace the `image:` value directly in `docker-compose.yml`.
 
