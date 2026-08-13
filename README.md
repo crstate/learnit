@@ -56,7 +56,7 @@ docker compose up -d
 
 ### Configuration
 
-All deployment settings are written directly in `docker-compose.yml`; no `.env` file or Portainer environment-variable setup is required. The included values use host port `8001`, host storage `/home/cris/learnit_data`, container user `1000:1000`, and image `ghcr.io/crstate/learnit:latest`.
+All deployment settings are written directly in `docker-compose.yml`; no `.env` file or Portainer environment-variable setup is required. The included values use host port `8001`, host storage `/home/cris/learnit_data`, container user `1000:1000`, application version `1.0.0`, and image `ghcr.io/crstate/learnit:latest`.
 
 To customize the deployment, edit those values directly in the Compose file before deployment. If the server uses a different UID/GID, update `user: "1000:1000"` and grant that identity ownership of the host directory used as the volume source.
 

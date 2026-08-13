@@ -15,10 +15,12 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field, field_validator
 
 from . import database, storage
+from .version import APP_VERSION
 
 
 APP_ROOT = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=str(APP_ROOT / "templates"))
+templates.env.globals["app_version"] = APP_VERSION
 
 
 class UploadFileSpec(BaseModel):

@@ -62,6 +62,7 @@ def test_learnit_title_brand_and_favicon_are_consistent(client: ASGITestClient, 
         assert page.count("<title>") == 1
         assert 'aria-label="LearnIT library"' in page
         assert ">LearnIT</span>" in page
+        assert "LearnIT v1.0.0" in page
         assert 'rel="icon" href="http://testserver/static/favicon.svg"' in page
 
     favicon = client.get("/static/favicon.svg")

@@ -20,6 +20,9 @@
   <main class="page-shell">
     {% block content %}{% endblock %}
   </main>
+  <footer class="app-footer" aria-label="Application version">
+    <span>LearnIT v{{ app_version }}</span>
+  </footer>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 </body>
 </html>
